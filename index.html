@@ -24,7 +24,7 @@
   #ui {
     position: fixed; inset: 0; pointer-events: none; z-index: 10;
     display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-    padding-bottom: 6vh; text-align: center;
+    padding-bottom: 5vh; text-align: center;
     font-family: 'Press Start 2P', monospace;
     color: #b8f0c0;
     text-shadow: 3px 3px 0 #06281a;
@@ -35,7 +35,8 @@
     letter-spacing: 2px;
     color: #7cfc9a;
   }
-  #ui p { font-size: clamp(8px, 1.4vw, 12px); margin: 4px 0; color: #5fae82; }
+  #ui p { font-size: clamp(8px, 1.3vw, 12px); margin: 4px 0; color: #5fae82; }
+  #mode { color: #8fd8a8; }
   #press { animation: blink 1.2s steps(2, start) infinite; color: #d8ffe0; }
   @keyframes blink { to { visibility: hidden; } }
 </style>
@@ -48,27 +49,42 @@
 <div id="crt"></div>
 <div id="ui">
   <h1>RAINFOREST.EXE</h1>
-  <p>8-BIT EDITION &nbsp;&bull;&nbsp; HEAVY RAIN &nbsp;&bull;&nbsp; STORM ACTIVE</p>
-  <p id="press">PRESS START</p>
+  <p id="mode">MODE: ORBIT &middot; SKY: NIGHT &middot; SOUND: ON</p>
+  <p>[V] WALK &nbsp; [WASD] MOVE &nbsp; [ARROWS/MOUSE] LOOK &nbsp; [N] DAY/NIGHT &nbsp; [M] MUTE</p>
+  <p id="press">CLICK OR PRESS ANY KEY TO START AUDIO</p>
 </div>
 
 <script type="module">
 import * as THREE from 'three';
 
 // ---------------------------------------------------------------
-//  Retro palette (quantized 8-bit colors)
+//  Retro palettes — quantized 8-bit colors for night & day
 // ---------------------------------------------------------------
 const C = {
-  sky:      0x0d2030,
-  skyFlash: 0x9fb8d8,
-  fog:      0x0d2030,
-  leaves:   [0x0f3d1f, 0x155226, 0x1c6b31, 0x27873f, 0x2fa84f],
-  trunk:    [0x4a2c17, 0x5c3a1e, 0x3c2412],
-  grass:    [0x123a20, 0x164a26, 0x1b5c2e, 0x20693a],
-  rain:     0x8fb8de,
-  moss:     0x3f9e58,
+  leaves: [0x0f3d1f, 0x155226, 0x1c6b31, 0x27873f, 0x2fa84f],
+  trunk:  [0x4a2c17, 0x5c3a1e, 0x3c2412],
+  grass:  [0x123a20, 0x164a26, 0x1b5c2e, 0x20693a],
+  moss:   0x3f9e58,
+};
+const P = {
+  night: { sky: 0x0d2030, hemiSky: 0x4a6a80, hemiGnd: 0x0a2012, hemiInt: 0.95,
+           sunInt: 0.35, sunCol: 0x88aaff, rain: 0x8fb8de, orb: 0xdfe8f0,
+           fogNear: 8,  fogFar: 52 },
+  day:   { sky: 0x7fa8bc, hemiSky: 0xcfe4ea, hemiGnd: 0x1d4028, hemiInt: 1.5,
+           sunInt: 0.7,  sunCol: 0xfff2c8, rain: 0xaebfc9, orb: 0xffdf80,
+           fogNear: 10, fogFar: 60 },
 };
 const pick = arr => arr[(Math.random() * arr.length) | 0];
+const lerp = THREE.MathUtils.lerp;
+const clamp = THREE.MathUtils.clamp;
+
+// pre-made Colors for fast per-frame lerping
+const CN = {}, CD = {};
+for (const k of ['sky','hemiSky','hemiGnd','sunCol','rain','orb']) {
+  CN[k] = new THREE.Color(P.night[k]);
+  CD[k] = new THREE.Color(P.day[k]);
+}
+const skyFlash = new THREE.Color(0x9fb8d8);
 
 // ---------------------------------------------------------------
 //  Renderer — intentionally tiny, upscaled with CSS pixelation
@@ -79,10 +95,10 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setPixelRatio(1);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(C.sky);
-scene.fog = new THREE.Fog(C.fog, 8, 52);
+scene.background = CN.sky.clone();
+scene.fog = new THREE.Fog(CN.sky.clone(), P.night.fogNear, P.night.fogFar);
 
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 300);
 
 function resize() {
   renderer.setSize(
@@ -99,32 +115,38 @@ resize();
 // ---------------------------------------------------------------
 //  Lights
 // ---------------------------------------------------------------
-const hemi = new THREE.HemisphereLight(0x4a6a80, 0x0a2012, 0.95);
+const hemi = new THREE.HemisphereLight(CN.hemiSky.clone(), CN.hemiGnd.clone(), P.night.hemiInt);
 scene.add(hemi);
-const moon = new THREE.DirectionalLight(0x88aaff, 0.35);
-moon.position.set(-10, 20, -8);
-scene.add(moon);
+const sun = new THREE.DirectionalLight(CN.sunCol.clone(), P.night.sunInt);
+sun.position.set(-10, 20, -8);
+scene.add(sun);
+
+// Sun / moon — one billboard quad, color + brightness crossfaded
+const orb = new THREE.Mesh(
+  new THREE.PlaneGeometry(5, 5),
+  new THREE.MeshBasicMaterial({ color: CN.orb.clone(), fog: false })
+);
+orb.position.set(-45, 30, -70);
+orb.lookAt(0, 0, 0);
+scene.add(orb);
 
 // ---------------------------------------------------------------
 //  Ground — instanced blocky grass tiles with random heights
 // ---------------------------------------------------------------
 const SIZE = 46; // tiles per side
 const tileGeo = new THREE.BoxGeometry(1, 1, 1);
-const tileMat = new THREE.MeshLambertMaterial();
-const ground = new THREE.InstancedMesh(tileGeo, tileMat, SIZE * SIZE);
+const ground = new THREE.InstancedMesh(tileGeo, new THREE.MeshLambertMaterial(), SIZE * SIZE);
 const m4 = new THREE.Matrix4();
 const col = new THREE.Color();
-let i = 0;
+let gi = 0;
 for (let x = 0; x < SIZE; x++) {
   for (let z = 0; z < SIZE; z++) {
     const h = 0.4 + Math.random() * 0.5;
-    const wx = x - SIZE / 2 + 0.5;
-    const wz = z - SIZE / 2 + 0.5;
     m4.makeScale(1, h, 1);
-    m4.setPosition(wx, h / 2 - 0.5, wz);
-    ground.setMatrixAt(i, m4);
-    ground.setColorAt(i, col.setHex(pick(C.grass)));
-    i++;
+    m4.setPosition(x - SIZE / 2 + 0.5, h / 2 - 0.5, z - SIZE / 2 + 0.5);
+    ground.setMatrixAt(gi, m4);
+    ground.setColorAt(gi, col.setHex(pick(C.grass)));
+    gi++;
   }
 }
 scene.add(ground);
@@ -133,7 +155,7 @@ scene.add(ground);
 //  Trees — stacked boxes, rotations snapped to 90° for the look
 // ---------------------------------------------------------------
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-function mat(hex) { return new THREE.MeshLambertMaterial({ color: hex }); }
+const mat = hex => new THREE.MeshLambertMaterial({ color: hex });
 
 function makeTree() {
   const g = new THREE.Group();
@@ -153,9 +175,8 @@ function makeTree() {
     w -= 0.75;
   }
 
-  // hanging moss cubes
   const mossCount = 1 + ((Math.random() * 3) | 0);
-  for (let mN = 0; mN < mossCount; mN++) {
+  for (let mn = 0; mn < mossCount; mn++) {
     const moss = new THREE.Mesh(boxGeo, mat(C.moss));
     moss.scale.set(0.3, 0.9 + Math.random(), 0.3);
     const a = (Math.random() * 4 | 0) * Math.PI / 2;
@@ -167,26 +188,27 @@ function makeTree() {
   return g;
 }
 
-const CLEARING = 6; // keep the camera's orbit path clear
+const CLEARING = 6; // keep the orbit camera's path clear
 for (let t = 0; t < 90; t++) {
   const x = (Math.random() - 0.5) * (SIZE - 4);
   const z = (Math.random() - 0.5) * (SIZE - 4);
   if (Math.hypot(x, z) < CLEARING) continue;
   const tree = makeTree();
   tree.position.set(Math.round(x * 2) / 2, -0.2, Math.round(z * 2) / 2);
-  const s = 0.8 + Math.random() * 0.7;
-  tree.scale.set(s, 0.8 + Math.random() * 0.8, s);
+  tree.scale.set(0.8 + Math.random() * 0.7, 0.8 + Math.random() * 0.8, 0.8 + Math.random() * 0.7);
   scene.add(tree);
 }
 
 // ferns / bushes
 for (let b = 0; b < 60; b++) {
-  const x = (Math.random() - 0.5) * SIZE;
-  const z = (Math.random() - 0.5) * SIZE;
   const bush = new THREE.Mesh(boxGeo, mat(pick(C.leaves)));
   const s = 0.4 + Math.random() * 0.6;
   bush.scale.set(s, s * 0.7, s);
-  bush.position.set(Math.round(x), s * 0.35 - 0.1, Math.round(z));
+  bush.position.set(
+    Math.round((Math.random() - 0.5) * SIZE),
+    s * 0.35 - 0.1,
+    Math.round((Math.random() - 0.5) * SIZE)
+  );
   scene.add(bush);
 }
 
@@ -206,10 +228,8 @@ for (let r = 0; r < RAIN_N; r++) {
 }
 const rainGeo = new THREE.BufferGeometry();
 rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-const rain = new THREE.LineSegments(
-  rainGeo,
-  new THREE.LineBasicMaterial({ color: C.rain, transparent: true, opacity: 0.7 })
-);
+const rainMat = new THREE.LineBasicMaterial({ color: CN.rain.clone(), transparent: true, opacity: 0.7 });
+const rain = new THREE.LineSegments(rainGeo, rainMat);
 scene.add(rain);
 
 function updateRain(dt) {
@@ -230,6 +250,53 @@ function updateRain(dt) {
 }
 
 // ---------------------------------------------------------------
+//  Falling leaves — instanced cubes, quantized tumble
+// ---------------------------------------------------------------
+const LEAF_N = 70;
+const leaves = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.3, 0.08, 0.3),
+  new THREE.MeshLambertMaterial(),
+  LEAF_N
+);
+leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const leafData = [];
+const q = new THREE.Quaternion();
+const e = new THREE.Euler();
+const p3 = new THREE.Vector3();
+const one = new THREE.Vector3(1, 1, 1);
+for (let l = 0; l < LEAF_N; l++) {
+  leafData.push({
+    x: (Math.random() - 0.5) * 40,
+    y: Math.random() * 16,
+    z: (Math.random() - 0.5) * 40,
+    fall: 0.6 + Math.random() * 0.9,
+    phase: Math.random() * 10,
+    rotY: (Math.random() * 4 | 0) * Math.PI / 2,
+  });
+  leaves.setColorAt(l, col.setHex(pick(C.leaves)));
+}
+scene.add(leaves);
+
+function updateLeaves(dt, t) {
+  for (let l = 0; l < LEAF_N; l++) {
+    const d = leafData[l];
+    d.y -= d.fall * dt;
+    const sway = Math.sin(t * 2 + d.phase) * 0.8;
+    if (d.y < 0.1) {
+      d.y = 12 + Math.random() * 6;
+      d.x = camera.position.x + (Math.random() - 0.5) * 40;
+      d.z = camera.position.z + (Math.random() - 0.5) * 40;
+    }
+    // tumble in stepped 90° increments — very 8-bit
+    e.set(((Math.floor(t * 2 + d.phase)) % 4) * Math.PI / 2, d.rotY, 0);
+    q.setFromEuler(e);
+    m4.compose(p3.set(d.x + sway, d.y, d.z), q, one);
+    leaves.setMatrixAt(l, m4);
+  }
+  leaves.instanceMatrix.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------
 //  Fog banks — billboarding translucent planes
 // ---------------------------------------------------------------
 const mists = [];
@@ -241,6 +308,70 @@ for (let f = 0; f < 7; f++) {
   mist.position.set((Math.random() - 0.5) * 30, 2 + Math.random() * 2, (Math.random() - 0.5) * 30);
   mists.push(mist);
   scene.add(mist);
+}
+
+// ---------------------------------------------------------------
+//  Audio — synthesized thunder + rain ambience (WebAudio)
+// ---------------------------------------------------------------
+let audioCtx = null, master = null, noiseBuf = null, muted = false;
+let pendingThunder = -1;
+
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  master = audioCtx.createGain();
+  master.gain.value = muted ? 0 : 0.8;
+  master.connect(audioCtx.destination);
+
+  // 5 seconds of white noise, reused for rain loop + thunder
+  const len = audioCtx.sampleRate * 5;
+  noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+  // looping rain ambience: hissy filtered noise
+  const rainSrc = audioCtx.createBufferSource();
+  rainSrc.buffer = noiseBuf;
+  rainSrc.loop = true;
+  const hp = audioCtx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 400;
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 2400;
+  const rg = audioCtx.createGain();
+  rg.gain.value = 0.06;
+  rainSrc.connect(hp); hp.connect(lp); lp.connect(rg); rg.connect(master);
+  rainSrc.start();
+
+  document.getElementById('press').textContent = '\u266A RAIN + THUNDER ENABLED';
+}
+
+function thunder() {
+  if (!audioCtx) return;
+  const t0 = audioCtx.currentTime;
+  const dur = 2.5 + Math.random() * 2;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(500 + Math.random() * 300, t0);
+  lp.frequency.exponentialRampToValueAtTime(50, t0 + dur); // rumble falls away
+  const g = audioCtx.createGain();
+  const peak = 0.4 + Math.random() * 0.35;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + 0.06);            // crack
+  g.gain.exponentialRampToValueAtTime(peak * 0.25, t0 + 0.6);      // body
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);           // fade
+  src.connect(lp); lp.connect(g); g.connect(master);
+  src.start(t0, Math.random() * 2);
+  src.stop(t0 + dur);
+}
+
+function toggleMute() {
+  muted = !muted;
+  if (master) master.gain.value = muted ? 0 : 0.8;
+  updateModeLine();
 }
 
 // ---------------------------------------------------------------
@@ -271,8 +402,6 @@ function spawnBolt() {
 
 let nextBolt = 2.5;
 let boltTime = 0;
-const skyBase = new THREE.Color(C.sky);
-const skyFlash = new THREE.Color(C.skyFlash);
 
 function updateStorm(dt, t) {
   nextBolt -= dt;
@@ -280,7 +409,14 @@ function updateStorm(dt, t) {
     spawnBolt();
     boltTime = 0.4;
     nextBolt = 4 + Math.random() * 7;
+    // thunder arrives after the flash — "distance" delay
+    if (audioCtx && !muted) pendingThunder = 0.7 + Math.random() * 2.5;
   }
+  if (pendingThunder > 0) {
+    pendingThunder -= dt;
+    if (pendingThunder <= 0) { pendingThunder = -1; thunder(); }
+  }
+
   let boost = 0;
   if (boltTime > 0) {
     boltTime -= dt;
@@ -289,28 +425,122 @@ function updateStorm(dt, t) {
   } else if (bolt) {
     bolt.visible = false;
   }
-  hemi.intensity = 0.95 + boost * 2.4;
-  scene.background.copy(skyBase).lerp(skyFlash, boost * 0.8);
-  scene.fog.color.copy(scene.background);
+  hemi.intensity += boost * 2.4 * dt * 60 * 0.15; // flash rides on top of base
 }
 
 // ---------------------------------------------------------------
-//  Camera — slow orbit + mouse parallax
+//  Day / night toggle
 // ---------------------------------------------------------------
+let dayTarget = 0; // 0 = night, 1 = day
+let dayness = 0;
+
+function toggleDay() {
+  dayTarget = dayTarget === 0 ? 1 : 0;
+  updateModeLine();
+}
+
+const _skyTmp = new THREE.Color();
+function updateDayNight(dt) {
+  dayness += (dayTarget - dayness) * Math.min(1, dt * 1.2);
+  const d = dayness;
+
+  _skyTmp.copy(CN.sky).lerp(CD.sky, d);
+  scene.background.copy(_skyTmp);
+  scene.fog.color.copy(_skyTmp);
+  hemi.color.copy(CN.hemiSky).lerp(CD.hemiSky, d);
+  hemi.groundColor.copy(CN.hemiGnd).lerp(CD.hemiGnd, d);
+  hemi.intensity = lerp(P.night.hemiInt, P.day.hemiInt, d) + flashBoost();
+  sun.color.copy(CN.sunCol).lerp(CD.sunCol, d);
+  sun.intensity = lerp(P.night.sunInt, P.day.sunInt, d);
+  rainMat.color.copy(CN.rain).lerp(CD.rain, d);
+  orb.material.color.copy(CN.orb).lerp(CD.orb, d);
+  scene.fog.near = lerp(P.night.fogNear, P.day.fogNear, d);
+  scene.fog.far = lerp(P.night.fogFar, P.day.fogFar, d);
+}
+let flashVal = 0;
+function flashBoost() { return flashVal; }
+
+// ---------------------------------------------------------------
+//  Camera — orbit mode + first-person walk mode
+// ---------------------------------------------------------------
+let fp = false;
+let yaw = 0, pitch = 0, bobT = 0;
+const fpPos = new THREE.Vector3();
+const keys = {};
+
+function clampFP() {
+  const B = SIZE / 2 - 2;
+  fpPos.x = clamp(fpPos.x, -B, B);
+  fpPos.z = clamp(fpPos.z, -B, B);
+}
+
+function enterFP() {
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  yaw = Math.atan2(-dir.x, -dir.z);
+  pitch = clamp(Math.asin(dir.y), -1.3, 1.3);
+  fpPos.set(camera.position.x, 0, camera.position.z);
+  clampFP();
+  camera.rotation.order = 'YXZ';
+  canvas.requestPointerLock?.();
+}
+
+function exitFP() {
+  document.exitPointerLock?.();
+  camera.rotation.order = 'XYZ';
+}
+
+function toggleFP() {
+  fp = !fp;
+  if (fp) enterFP(); else exitFP();
+  updateModeLine();
+}
+
+document.addEventListener('mousemove', e => {
+  if (fp && document.pointerLockElement === canvas) {
+    yaw -= e.movementX * 0.0024;
+    pitch = clamp(pitch - e.movementY * 0.0024, -1.3, 1.3);
+  }
+});
+
+function updateFP(dt) {
+  // arrow-key look (works even without pointer lock)
+  if (keys.ArrowLeft)  yaw += 1.8 * dt;
+  if (keys.ArrowRight) yaw -= 1.8 * dt;
+  if (keys.ArrowUp)    pitch = clamp(pitch + 1.4 * dt, -1.3, 1.3);
+  if (keys.ArrowDown)  pitch = clamp(pitch - 1.4 * dt, -1.3, 1.3);
+
+  const mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const mz = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+  const speed = (keys.ShiftLeft || keys.ShiftRight) ? 7 : 3.5;
+
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw); // forward
+  const rx = Math.cos(yaw),  rz = -Math.sin(yaw); // right
+  const moving = mx !== 0 || mz !== 0;
+  if (moving) {
+    fpPos.x += (fx * mz + rx * mx) * speed * dt;
+    fpPos.z += (fz * mz + rz * mx) * speed * dt;
+    clampFP();
+    bobT += dt * speed * 2.2;
+  }
+
+  camera.position.set(
+    fpPos.x,
+    1.6 + (moving ? Math.sin(bobT) * 0.07 : 0), // head bob
+    fpPos.z
+  );
+  camera.rotation.set(pitch, yaw, 0);
+}
+
+// orbit-mode camera (also handles mouse parallax)
 let mouse = { x: 0, y: 0 };
 window.addEventListener('pointermove', e => {
+  if (fp) return;
   mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
 });
-
-const clock = new THREE.Clock();
 let angle = 0;
-
-function animate() {
-  requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const t = clock.elapsedTime;
-
+function updateOrbit(dt, t) {
   angle += dt * 0.06;
   const R = 15;
   camera.position.set(
@@ -319,9 +549,77 @@ function animate() {
     Math.cos(angle) * R
   );
   camera.lookAt(0, 3.5, 0);
+}
+
+// ---------------------------------------------------------------
+//  Input + UI
+// ---------------------------------------------------------------
+const modeEl = document.getElementById('mode');
+function updateModeLine() {
+  modeEl.textContent =
+    `MODE: ${fp ? 'WALK' : 'ORBIT'} \u00B7 SKY: ${dayTarget ? 'DAY' : 'NIGHT'} \u00B7 SOUND: ${muted ? 'OFF' : 'ON'}`;
+}
+
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  if (keys[e.code]) return; // ignore auto-repeat for toggles
+  keys[e.code] = true;
+  initAudio();
+  if (e.code === 'KeyV') toggleFP();
+  if (e.code === 'KeyN') toggleDay();
+  if (e.code === 'KeyM') toggleMute();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('pointerdown', () => {
+  initAudio();
+  if (fp) canvas.requestPointerLock?.();
+});
+
+// ---------------------------------------------------------------
+//  Main loop
+// ---------------------------------------------------------------
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  if (fp) updateFP(dt); else updateOrbit(dt, t);
+
+  updateDayNight(dt);
+
+  // lightning flash rides on top of the day/night base
+  let boost = 0;
+  if (boltTime > 0) {
+    boltTime -= dt;
+    boost = Math.sin(boltTime * 55) > 0 ? 1 : 0; // double-strobe
+    if (bolt) bolt.visible = boost > 0;
+  } else if (bolt) {
+    bolt.visible = false;
+  }
+  flashVal = boost * (1.2 + (1 - dayness) * 1.2); // flashes read stronger at night
+  hemi.intensity += flashVal;
+  if (boost > 0) {
+    _skyTmp.copy(scene.background).lerp(skyFlash, 0.7);
+    scene.background.copy(_skyTmp);
+    scene.fog.color.copy(_skyTmp);
+  }
 
   updateRain(dt);
-  updateStorm(dt, t);
+  updateLeaves(dt, t);
+
+  nextBolt -= dt;
+  if (nextBolt <= 0) {
+    spawnBolt();
+    boltTime = 0.4;
+    nextBolt = 4 + Math.random() * 7;
+    if (audioCtx && !muted) pendingThunder = 0.7 + Math.random() * 2.5;
+  }
+  if (pendingThunder > 0) {
+    pendingThunder -= dt;
+    if (pendingThunder <= 0) { pendingThunder = -1; thunder(); }
+  }
 
   for (const mist of mists) {
     mist.lookAt(camera.position);
