@@ -1,6 +1,6 @@
 # 8-Bit Rainforest 🌧️🌳
 
-A rainy rainforest in 8-bit art style, built with [Three.js](https://threejs.org/). No build step — it's a single `index.html`.
+A rainy rainforest in 8-bit art style, built with [Three.js](https://threejs.org/). No build step — it's a single `index.html` (vanilla JS, no React).
 
 ## Features
 
@@ -32,13 +32,21 @@ Audio starts on the first key press or click (browser autoplay rules).
 ## Run it
 
 ```bash
-# any static server works
+# any static server works — do NOT double-click index.html
 npx serve .
 # or
 python3 -m http.server 8000
 ```
 
 Then open `http://localhost:8000`.
+
+## Troubleshooting: black screen with only text?
+
+The text overlay is plain HTML; the 3D scene requires the game script to load. If you see a black screen:
+
+1. **You opened `index.html` via `file://`** — Chrome/Edge block ES modules from the filesystem. You **must** serve it over HTTP (see "Run it" above). The page will now show an on-screen error saying so.
+2. **No internet / CDN blocked** — Three.js loads from `unpkg.com` with a `cdn.jsdelivr.net` fallback. If both are unreachable, an on-screen error explains it (check the browser console for details).
+3. **No WebGL** — very old browsers / disabled hardware acceleration will show a "WEBGL UNAVAILABLE" message.
 
 ## Tune it
 
