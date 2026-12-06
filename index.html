@@ -3,41 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>8-Bit Rainforest</title>
+<title>Cel-Shaded Rainforest</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;900&display=swap" rel="stylesheet">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #060b09; }
-  #game {
-    display: block;
-    width: 100vw; height: 100vh;
-    image-rendering: pixelated;
-    image-rendering: crisp-edges;
-  }
-  /* CRT scanlines + vignette */
-  #crt {
-    position: fixed; inset: 0; pointer-events: none; z-index: 5;
-    background:
-      radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%),
-      repeating-linear-gradient(to bottom, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px);
-  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1410; }
+  #game { display: block; width: 100vw; height: 100vh; }
   #ui {
     position: fixed; inset: 0; pointer-events: none; z-index: 10;
     display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
     padding-bottom: 5vh; text-align: center;
-    font-family: 'Press Start 2P', monospace;
-    color: #b8f0c0;
-    text-shadow: 3px 3px 0 #06281a;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    color: #eafff0;
+    text-shadow: 0 2px 0 rgba(6, 40, 26, 0.8);
   }
   #ui h1 {
-    font-size: clamp(14px, 3.4vw, 34px);
+    font-size: clamp(18px, 4vw, 42px);
+    font-weight: 900;
     margin: 0 0 12px;
-    letter-spacing: 2px;
-    color: #7cfc9a;
+    letter-spacing: 3px;
+    color: #a4f8b8;
+    text-shadow: 0 3px 0 #0d3320, 0 6px 14px rgba(0,0,0,0.45);
   }
-  #ui p { font-size: clamp(8px, 1.3vw, 12px); margin: 4px 0; color: #5fae82; }
-  #mode { color: #8fd8a8; }
-  #press { animation: blink 1.2s steps(2, start) infinite; color: #d8ffe0; }
+  #ui p { font-size: clamp(11px, 1.5vw, 15px); margin: 4px 0; color: #bfe9cf; }
+  #mode { color: #c9f5d8; }
+  #press { animation: blink 1.2s steps(2, start) infinite; color: #f2fff6; }
   @keyframes blink { to { visibility: hidden; } }
   .err { color: #ff8080 !important; animation: none !important; visibility: visible !important; }
 </style>
@@ -47,9 +38,8 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="crt"></div>
 <div id="ui">
-  <h1>RAINFOREST.EXE</h1>
+  <h1>RAINFOREST</h1>
   <p id="mode">LOADING&hellip;</p>
   <p id="press">CLICK OR PRESS ANY KEY TO START AUDIO</p>
 </div>
@@ -80,20 +70,21 @@ for (const url of ['three', 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/th
 if (!THREE) fail('COULD NOT LOAD THREE.JS', loadErr);
 
 // ---------------------------------------------------------------
-//  Retro palettes — quantized 8-bit colors for night & day
+//  Cel-shaded palettes — bright, saturated flat colors
 // ---------------------------------------------------------------
 const C = {
-  leaves: [0x0f3d1f, 0x155226, 0x1c6b31, 0x27873f, 0x2fa84f],
-  trunk:  [0x4a2c17, 0x5c3a1e, 0x3c2412],
-  grass:  [0x123a20, 0x164a26, 0x1b5c2e, 0x20693a],
-  moss:   0x3f9e58,
+  leaves: [0x1e7a46, 0x2f9e5a, 0x3fb96a, 0x59cf7d, 0x7ade96],
+  trunk:  [0x8a5a2e, 0x9c6a38, 0x74491f],
+  grass:  [0x2c8f4f, 0x35a35b, 0x41b768, 0x4fc777],
+  moss:   0x63d97f,
+  outline: 0x12281c,
 };
 const P = {
-  night: { sky: 0x0d2030, hemiSky: 0x4a6a80, hemiGnd: 0x0a2012, hemiInt: 0.95,
-           sunInt: 0.35, sunCol: 0x88aaff, rain: 0x8fb8de, orb: 0xdfe8f0,
+  night: { sky: 0x14304a, hemiSky: 0x5a7d9c, hemiGnd: 0x123024, hemiInt: 1.1,
+           sunInt: 0.55, sunCol: 0x9ab8ff, rain: 0x9fc4e8, orb: 0xeef4fa,
            fogNear: 8,  fogFar: 52 },
-  day:   { sky: 0x7fa8bc, hemiSky: 0xcfe4ea, hemiGnd: 0x1d4028, hemiInt: 1.5,
-           sunInt: 0.7,  sunCol: 0xfff2c8, rain: 0xaebfc9, orb: 0xffdf80,
+  day:   { sky: 0x8ecdea, hemiSky: 0xe4f4fa, hemiGnd: 0x2a5a38, hemiInt: 1.6,
+           sunInt: 1.15, sunCol: 0xfff4cc, rain: 0xbccfd9, orb: 0xffdf6e,
            fogNear: 10, fogFar: 60 },
 };
 const pick = arr => arr[(Math.random() * arr.length) | 0];
@@ -106,20 +97,44 @@ for (const k of ['sky','hemiSky','hemiGnd','sunCol','rain','orb']) {
   CN[k] = new THREE.Color(P.night[k]);
   CD[k] = new THREE.Color(P.day[k]);
 }
-const skyFlash = new THREE.Color(0x9fb8d8);
+const skyFlash = new THREE.Color(0xaec8e8);
 
 // ---------------------------------------------------------------
-//  Renderer — intentionally tiny, upscaled with CSS pixelation
+//  Cel shading core — stepped gradient map + ink outlines
 // ---------------------------------------------------------------
-const PIXEL = 4; // chunk size of each "8-bit" pixel
+// 4-step luminance ramp: light snaps between flat bands, no
+// smooth Lambert falloff. NearestFilter keeps the bands hard.
+const steps = new Uint8Array([70, 140, 210, 255]);
+const gradientMap = new THREE.DataTexture(steps, steps.length, 1, THREE.RedFormat);
+gradientMap.minFilter = THREE.NearestFilter;
+gradientMap.magFilter = THREE.NearestFilter;
+gradientMap.needsUpdate = true;
+
+const outlineMat = new THREE.MeshBasicMaterial({
+  color: C.outline, side: THREE.BackSide
+});
+
+// Inverted-hull outline: a slightly scaled BackSide copy of the
+// mesh renders only its silhouette edges → ink-line look.
+function outlined(geo, material, outlineScale = 1.06) {
+  const m = new THREE.Mesh(geo, material);
+  const o = new THREE.Mesh(geo, outlineMat);
+  o.scale.setScalar(outlineScale);
+  m.add(o);
+  return m;
+}
+
+// ---------------------------------------------------------------
+//  Renderer — full resolution, antialiased, clean cel look
+// ---------------------------------------------------------------
 const canvas = document.getElementById('game');
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 } catch (e) {
   fail('WEBGL UNAVAILABLE IN THIS BROWSER', e);
 }
-renderer.setPixelRatio(1);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
 const scene = new THREE.Scene();
 scene.background = CN.sky.clone();
@@ -128,11 +143,7 @@ scene.fog = new THREE.Fog(CN.sky.clone(), P.night.fogNear, P.night.fogFar);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 300);
 
 function resize() {
-  renderer.setSize(
-    Math.max(1, Math.floor(window.innerWidth / PIXEL)),
-    Math.max(1, Math.floor(window.innerHeight / PIXEL)),
-    false
-  );
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 }
@@ -158,11 +169,16 @@ orb.lookAt(0, 0, 0);
 scene.add(orb);
 
 // ---------------------------------------------------------------
-//  Ground — instanced blocky grass tiles with random heights
+//  Ground — instanced blocky grass tiles with random heights,
+//  toon-shaded so every tile reads as a flat color band
 // ---------------------------------------------------------------
 const SIZE = 46; // tiles per side
 const tileGeo = new THREE.BoxGeometry(1, 1, 1);
-const ground = new THREE.InstancedMesh(tileGeo, new THREE.MeshLambertMaterial(), SIZE * SIZE);
+const ground = new THREE.InstancedMesh(
+  tileGeo,
+  new THREE.MeshToonMaterial({ gradientMap }),
+  SIZE * SIZE
+);
 const m4 = new THREE.Matrix4();
 const col = new THREE.Color();
 let gi = 0;
@@ -179,15 +195,15 @@ for (let x = 0; x < SIZE; x++) {
 scene.add(ground);
 
 // ---------------------------------------------------------------
-//  Trees — stacked boxes, rotations snapped to 90° for the look
+//  Trees — stacked boxes with ink outlines
 // ---------------------------------------------------------------
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const mat = hex => new THREE.MeshLambertMaterial({ color: hex });
+const mat = hex => new THREE.MeshToonMaterial({ color: hex, gradientMap });
 
 function makeTree() {
   const g = new THREE.Group();
   const trunkH = 2 + ((Math.random() * 4) | 0);
-  const trunk = new THREE.Mesh(boxGeo, mat(pick(C.trunk)));
+  const trunk = outlined(boxGeo, mat(pick(C.trunk)));
   trunk.scale.set(0.7, trunkH, 0.7);
   trunk.position.y = trunkH / 2 - 0.2;
   g.add(trunk);
@@ -195,7 +211,7 @@ function makeTree() {
   let w = 2.6 + Math.random() * 1.6;
   const layers = 2 + ((Math.random() * 2) | 0);
   for (let l = 0; l < layers; l++) {
-    const leaf = new THREE.Mesh(boxGeo, mat(pick(C.leaves)));
+    const leaf = outlined(boxGeo, mat(pick(C.leaves)));
     leaf.scale.set(w, 1.25, w);
     leaf.position.y = trunkH + l * 1.05 + 0.3;
     g.add(leaf);
@@ -204,14 +220,14 @@ function makeTree() {
 
   const mossCount = 1 + ((Math.random() * 3) | 0);
   for (let mn = 0; mn < mossCount; mn++) {
-    const moss = new THREE.Mesh(boxGeo, mat(C.moss));
+    const moss = outlined(boxGeo, mat(C.moss), 1.1);
     moss.scale.set(0.3, 0.9 + Math.random(), 0.3);
     const a = (Math.random() * 4 | 0) * Math.PI / 2;
     moss.position.set(Math.cos(a) * 1.4, trunkH - 0.4, Math.sin(a) * 1.4);
     g.add(moss);
   }
 
-  g.rotation.y = (Math.random() * 4 | 0) * Math.PI / 2; // snap to 90°
+  g.rotation.y = (Math.random() * 4 | 0) * Math.PI / 2;
   return g;
 }
 
@@ -228,7 +244,7 @@ for (let t = 0; t < 90; t++) {
 
 // ferns / bushes
 for (let b = 0; b < 60; b++) {
-  const bush = new THREE.Mesh(boxGeo, mat(pick(C.leaves)));
+  const bush = outlined(boxGeo, mat(pick(C.leaves)), 1.08);
   const s = 0.4 + Math.random() * 0.6;
   bush.scale.set(s, s * 0.7, s);
   bush.position.set(
@@ -277,12 +293,12 @@ function updateRain(dt) {
 }
 
 // ---------------------------------------------------------------
-//  Falling leaves — instanced cubes, quantized tumble
+//  Falling leaves — instanced cubes, smooth cel-style tumble
 // ---------------------------------------------------------------
 const LEAF_N = 70;
 const leaves = new THREE.InstancedMesh(
   new THREE.BoxGeometry(0.3, 0.08, 0.3),
-  new THREE.MeshLambertMaterial(),
+  new THREE.MeshToonMaterial({ gradientMap }),
   LEAF_N
 );
 leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -298,7 +314,7 @@ for (let l = 0; l < LEAF_N; l++) {
     z: (Math.random() - 0.5) * 40,
     fall: 0.6 + Math.random() * 0.9,
     phase: Math.random() * 10,
-    rotY: (Math.random() * 4 | 0) * Math.PI / 2,
+    spin: 0.8 + Math.random() * 1.6,
   });
   leaves.setColorAt(l, col.setHex(pick(C.leaves)));
 }
@@ -314,8 +330,8 @@ function updateLeaves(dt, t) {
       d.x = camera.position.x + (Math.random() - 0.5) * 40;
       d.z = camera.position.z + (Math.random() - 0.5) * 40;
     }
-    // tumble in stepped 90° increments — very 8-bit
-    e.set(((Math.floor(t * 2 + d.phase)) % 4) * Math.PI / 2, d.rotY, 0);
+    // smooth tumble — cel animation rides on fluid motion
+    e.set(t * d.spin + d.phase, t * d.spin * 0.7 + d.phase, 0);
     q.setFromEuler(e);
     m4.compose(p3.set(d.x + sway, d.y, d.z), q, one);
     leaves.setMatrixAt(l, m4);
@@ -328,7 +344,7 @@ function updateLeaves(dt, t) {
 // ---------------------------------------------------------------
 const mists = [];
 const mistMat = new THREE.MeshBasicMaterial({
-  color: 0x9fb8c8, transparent: true, opacity: 0.05, depthWrite: false
+  color: 0xa8c4d4, transparent: true, opacity: 0.05, depthWrite: false
 });
 for (let f = 0; f < 7; f++) {
   const mist = new THREE.Mesh(new THREE.PlaneGeometry(18, 5), mistMat);
