@@ -379,6 +379,8 @@ function toggleMute() {
 // ---------------------------------------------------------------
 const boltMat = new THREE.LineBasicMaterial({ color: 0xeaf4ff });
 let bolt = null;
+let nextBolt = 2.5;
+let boltTime = 0;
 
 function spawnBolt() {
   if (bolt) { scene.remove(bolt); bolt.geometry.dispose(); }
@@ -400,39 +402,12 @@ function spawnBolt() {
   scene.add(bolt);
 }
 
-let nextBolt = 2.5;
-let boltTime = 0;
-
-function updateStorm(dt, t) {
-  nextBolt -= dt;
-  if (nextBolt <= 0) {
-    spawnBolt();
-    boltTime = 0.4;
-    nextBolt = 4 + Math.random() * 7;
-    // thunder arrives after the flash — "distance" delay
-    if (audioCtx && !muted) pendingThunder = 0.7 + Math.random() * 2.5;
-  }
-  if (pendingThunder > 0) {
-    pendingThunder -= dt;
-    if (pendingThunder <= 0) { pendingThunder = -1; thunder(); }
-  }
-
-  let boost = 0;
-  if (boltTime > 0) {
-    boltTime -= dt;
-    boost = Math.sin(boltTime * 55) > 0 ? 1 : 0; // double-strobe
-    if (bolt) bolt.visible = boost > 0;
-  } else if (bolt) {
-    bolt.visible = false;
-  }
-  hemi.intensity += boost * 2.4 * dt * 60 * 0.15; // flash rides on top of base
-}
-
 // ---------------------------------------------------------------
 //  Day / night toggle
 // ---------------------------------------------------------------
 let dayTarget = 0; // 0 = night, 1 = day
 let dayness = 0;
+let flashVal = 0;
 
 function toggleDay() {
   dayTarget = dayTarget === 0 ? 1 : 0;
@@ -449,7 +424,7 @@ function updateDayNight(dt) {
   scene.fog.color.copy(_skyTmp);
   hemi.color.copy(CN.hemiSky).lerp(CD.hemiSky, d);
   hemi.groundColor.copy(CN.hemiGnd).lerp(CD.hemiGnd, d);
-  hemi.intensity = lerp(P.night.hemiInt, P.day.hemiInt, d) + flashBoost();
+  hemi.intensity = lerp(P.night.hemiInt, P.day.hemiInt, d);
   sun.color.copy(CN.sunCol).lerp(CD.sunCol, d);
   sun.intensity = lerp(P.night.sunInt, P.day.sunInt, d);
   rainMat.color.copy(CN.rain).lerp(CD.rain, d);
@@ -457,8 +432,6 @@ function updateDayNight(dt) {
   scene.fog.near = lerp(P.night.fogNear, P.day.fogNear, d);
   scene.fog.far = lerp(P.night.fogFar, P.day.fogFar, d);
 }
-let flashVal = 0;
-function flashBoost() { return flashVal; }
 
 // ---------------------------------------------------------------
 //  Camera — orbit mode + first-person walk mode
@@ -589,6 +562,19 @@ function animate() {
 
   updateDayNight(dt);
 
+  // storm scheduling — thunder arrives after the flash ("distance" delay)
+  nextBolt -= dt;
+  if (nextBolt <= 0) {
+    spawnBolt();
+    boltTime = 0.4;
+    nextBolt = 4 + Math.random() * 7;
+    if (audioCtx && !muted) pendingThunder = 0.7 + Math.random() * 2.5;
+  }
+  if (pendingThunder > 0) {
+    pendingThunder -= dt;
+    if (pendingThunder <= 0) { pendingThunder = -1; thunder(); }
+  }
+
   // lightning flash rides on top of the day/night base
   let boost = 0;
   if (boltTime > 0) {
@@ -608,18 +594,6 @@ function animate() {
 
   updateRain(dt);
   updateLeaves(dt, t);
-
-  nextBolt -= dt;
-  if (nextBolt <= 0) {
-    spawnBolt();
-    boltTime = 0.4;
-    nextBolt = 4 + Math.random() * 7;
-    if (audioCtx && !muted) pendingThunder = 0.7 + Math.random() * 2.5;
-  }
-  if (pendingThunder > 0) {
-    pendingThunder -= dt;
-    if (pendingThunder <= 0) { pendingThunder = -1; thunder(); }
-  }
 
   for (const mist of mists) {
     mist.lookAt(camera.position);
