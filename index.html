@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8-Bit Rainforest</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #060b09; }
+  #game {
+    display: block;
+    width: 100vw; height: 100vh;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  /* CRT scanlines + vignette */
+  #crt {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    background:
+      radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%),
+      repeating-linear-gradient(to bottom, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px);
+  }
+  #ui {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    padding-bottom: 6vh; text-align: center;
+    font-family: 'Press Start 2P', monospace;
+    color: #b8f0c0;
+    text-shadow: 3px 3px 0 #06281a;
+  }
+  #ui h1 {
+    font-size: clamp(14px, 3.4vw, 34px);
+    margin: 0 0 12px;
+    letter-spacing: 2px;
+    color: #7CFC9Add;
+    color: #7cfc9a;
+  }
+  #ui p { font-size: clamp(8px, 1.4vw, 12px); margin: 4px 0; color: #5fae82; }
+  #press { animation: blink 1.2s steps(2, start) infinite; color: #d8ffe0; }
+  @keyframes blink { to { visibility: hidden; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="crt"></div>
+<div id="ui">
+  <h1>RAINFOREST.EXE</h1>
+  <p>8-BIT EDITION &nbsp;&bull;&nbsp; HEAVY RAIN &nbsp;&bull;&nbsp; STORM ACTIVE</p>
+  <p id="press">PRESS START</p>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------
+//  Retro palette (quantized 8-bit colors)
+// ---------------------------------------------------------------
+const C = {
+  sky:      0x0d2030,
+  skyFlash: 0x9fb8d8,
+  fog:      0x0d2030,
+  leaves:   [0x0f3d1f, 0x155226, 0x1c6b31, 0x27873f, 0x2fa84f],
+  trunk:    [0x4a2c17, 0x5c3a1e, 0x3c2412],
+  grass:    [0x123a20, 0x164a26, 0x1b5c2e, 0x20693a],
+  rain:     0x8fb8de,
+  moss:     0x3f9e58,
+};
+const pick = arr => arr[(Math.random() * arr.length) | 0];
+
+// ---------------------------------------------------------------
+//  Renderer — intentionally tiny, upscaled with CSS pixelation
+// ---------------------------------------------------------------
+const PIXEL = 4; // chunk size of each "8-bit" pixel
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+renderer.setPixelRatio(1);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(C.sky);
+scene.fog = new THREE.Fog(C.fog, 8, 52);
+
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+
+function resize() {
+  renderer.setSize(
+    Math.max(1, Math.floor(window.innerWidth / PIXEL)),
+    Math.max(1, Math.floor(window.innerHeight / PIXEL)),
+    false
+  );
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------
+//  Lights
+// ---------------------------------------------------------------
+const hemi = new THREE.HemisphereLight(0x4a6a80, 0x0a2012, 0.95);
+scene.add(hemi);
+const moon = new THREE.DirectionalLight(0x88aaff, 0.35);
+moon.position.set(-10, 20, -8);
+scene.add(moon);
+
+// ---------------------------------------------------------------
+//  Ground — instanced blocky grass tiles with random heights
+// ---------------------------------------------------------------
+const SIZE = 46; // tiles per side
+const tileGeo = new THREE.BoxGeometry(1, 1, 1);
+const tileMat = new THREE.MeshLambertMaterial();
+const ground = new THREE.InstancedMesh(tileGeo, tileMat, SIZE * SIZE);
+const m4 = new THREE.Matrix4();
+const col = new THREE.Color();
+let i = 0;
+for (let x = 0; x < SIZE; x++) {
+  for (let z = 0; z < SIZE; z++) {
+    const h = 0.4 + Math.random() * 0.5;
+    const wx = x - SIZE / 2 + 0.5;
+    const wz = z - SIZE / 2 + 0.5;
+    m4.makeScale(1, h, 1);
+    m4.setPosition(wx, h / 2 - 0.5, wz);
+    ground.setMatrixAt(i, m4);
+    ground.setColorAt(i, col.setHex(pick(C.grass)));
+    i++;
+  }
+}
+scene.add(ground);
+
+// ---------------------------------------------------------------
+//  Trees — stacked boxes, rotations snapped to 90° for the look
+// ---------------------------------------------------------------
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+function mat(hex) { return new THREE.MeshLambertMaterial({ color: hex }); }
+
+function makeTree() {
+  const g = new THREE.Group();
+  const trunkH = 2 + ((Math.random() * 4) | 0);
+  const trunk = new THREE.Mesh(boxGeo, mat(pick(C.trunk)));
+  trunk.scale.set(0.7, trunkH, 0.7);
+  trunk.position.y = trunkH / 2 - 0.2;
+  g.add(trunk);
+
+  let w = 2.6 + Math.random() * 1.6;
+  const layers = 2 + ((Math.random() * 2) | 0);
+  for (let l = 0; l < layers; l++) {
+    const leaf = new THREE.Mesh(boxGeo, mat(pick(C.leaves)));
+    leaf.scale.set(w, 1.25, w);
+    leaf.position.y = trunkH + l * 1.05 + 0.3;
+    g.add(leaf);
+    w -= 0.75;
+  }
+
+  // hanging moss cubes
+  const mossCount = 1 + ((Math.random() * 3) | 0);
+  for (let mN = 0; mN < mossCount; mN++) {
+    const moss = new THREE.Mesh(boxGeo, mat(C.moss));
+    moss.scale.set(0.3, 0.9 + Math.random(), 0.3);
+    const a = (Math.random() * 4 | 0) * Math.PI / 2;
+    moss.position.set(Math.cos(a) * 1.4, trunkH - 0.4, Math.sin(a) * 1.4);
+    g.add(moss);
+  }
+
+  g.rotation.y = (Math.random() * 4 | 0) * Math.PI / 2; // snap to 90°
+  return g;
+}
+
+const CLEARING = 6; // keep the camera's orbit path clear
+for (let t = 0; t < 90; t++) {
+  const x = (Math.random() - 0.5) * (SIZE - 4);
+  const z = (Math.random() - 0.5) * (SIZE - 4);
+  if (Math.hypot(x, z) < CLEARING) continue;
+  const tree = makeTree();
+  tree.position.set(Math.round(x * 2) / 2, -0.2, Math.round(z * 2) / 2);
+  const s = 0.8 + Math.random() * 0.7;
+  tree.scale.set(s, 0.8 + Math.random() * 0.8, s);
+  scene.add(tree);
+}
+
+// ferns / bushes
+for (let b = 0; b < 60; b++) {
+  const x = (Math.random() - 0.5) * SIZE;
+  const z = (Math.random() - 0.5) * SIZE;
+  const bush = new THREE.Mesh(boxGeo, mat(pick(C.leaves)));
+  const s = 0.4 + Math.random() * 0.6;
+  bush.scale.set(s, s * 0.7, s);
+  bush.position.set(Math.round(x), s * 0.35 - 0.1, Math.round(z));
+  scene.add(bush);
+}
+
+// ---------------------------------------------------------------
+//  Rain — 1px slanted streaks (LineSegments)
+// ---------------------------------------------------------------
+const RAIN_N = 1500;
+const RAIN_AREA = 60;
+const rainPos = new Float32Array(RAIN_N * 6);
+const rainSpeed = new Float32Array(RAIN_N);
+for (let r = 0; r < RAIN_N; r++) {
+  const x = (Math.random() - 0.5) * RAIN_AREA;
+  const y = Math.random() * 26;
+  const z = (Math.random() - 0.5) * RAIN_AREA;
+  rainPos.set([x, y, z, x + 0.12, y - 0.9, z], r * 6);
+  rainSpeed[r] = 16 + Math.random() * 14;
+}
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rain = new THREE.LineSegments(
+  rainGeo,
+  new THREE.LineBasicMaterial({ color: C.rain, transparent: true, opacity: 0.7 })
+);
+scene.add(rain);
+
+function updateRain(dt) {
+  for (let r = 0; r < RAIN_N; r++) {
+    const j = r * 6;
+    const drop = rainSpeed[r] * dt;
+    rainPos[j + 1] -= drop;
+    rainPos[j + 4] -= drop;
+    if (rainPos[j + 1] < -0.5) {
+      const x = (Math.random() - 0.5) * RAIN_AREA;
+      const y = 24 + Math.random() * 4;
+      const z = (Math.random() - 0.5) * RAIN_AREA;
+      rainPos[j] = x;     rainPos[j + 1] = y;       rainPos[j + 2] = z;
+      rainPos[j + 3] = x + 0.12; rainPos[j + 4] = y - 0.9; rainPos[j + 5] = z;
+    }
+  }
+  rainGeo.attributes.position.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------
+//  Fog banks — billboarding translucent planes
+// ---------------------------------------------------------------
+const mists = [];
+const mistMat = new THREE.MeshBasicMaterial({
+  color: 0x9fb8c8, transparent: true, opacity: 0.05, depthWrite: false
+});
+for (let f = 0; f < 7; f++) {
+  const mist = new THREE.Mesh(new THREE.PlaneGeometry(18, 5), mistMat);
+  mist.position.set((Math.random() - 0.5) * 30, 2 + Math.random() * 2, (Math.random() - 0.5) * 30);
+  mists.push(mist);
+  scene.add(mist);
+}
+
+// ---------------------------------------------------------------
+//  Lightning — jagged bolt mesh + strobe flashes
+// ---------------------------------------------------------------
+const boltMat = new THREE.LineBasicMaterial({ color: 0xeaf4ff });
+let bolt = null;
+
+function spawnBolt() {
+  if (bolt) { scene.remove(bolt); bolt.geometry.dispose(); }
+  const pts = [];
+  let bx = (Math.random() - 0.5) * 40;
+  let bz = (Math.random() - 0.5) * 40;
+  let by = 28;
+  while (by > 0) {
+    const nx = bx + (Math.random() - 0.5) * 3;
+    const ny = by - 2 - Math.random() * 3;
+    const nz = bz + (Math.random() - 0.5) * 3;
+    pts.push(bx, by, bz, nx, ny, nz);
+    bx = nx; by = ny; bz = nz;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  bolt = new THREE.LineSegments(g, boltMat);
+  bolt.visible = false;
+  scene.add(bolt);
+}
+
+let nextBolt = 2.5;
+let boltTime = 0;
+const skyBase = new THREE.Color(C.sky);
+const skyFlash = new THREE.Color(C.skyFlash);
+
+function updateStorm(dt, t) {
+  nextBolt -= dt;
+  if (nextBolt <= 0) {
+    spawnBolt();
+    boltTime = 0.4;
+    nextBolt = 4 + Math.random() * 7;
+  }
+  let boost = 0;
+  if (boltTime > 0) {
+    boltTime -= dt;
+    boost = Math.sin(boltTime * 55) > 0 ? 1 : 0; // double-strobe
+    if (bolt) bolt.visible = boost > 0;
+  } else if (bolt) {
+    bolt.visible = false;
+  }
+  hemi.intensity = 0.95 + boost * 2.4;
+  scene.background.copy(skyBase).lerp(skyFlash, boost * 0.8);
+  scene.fog.color.copy(scene.background);
+}
+
+// ---------------------------------------------------------------
+//  Camera — slow orbit + mouse parallax
+// ---------------------------------------------------------------
+let mouse = { x: 0, y: 0 };
+window.addEventListener('pointermove', e => {
+  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
+});
+
+const clock = new THREE.Clock();
+let angle = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  angle += dt * 0.06;
+  const R = 15;
+  camera.position.set(
+    Math.sin(angle) * R + mouse.x * 2.5,
+    6 - mouse.y * 1.5 + Math.sin(t * 0.5) * 0.3,
+    Math.cos(angle) * R
+  );
+  camera.lookAt(0, 3.5, 0);
+
+  updateRain(dt);
+  updateStorm(dt, t);
+
+  for (const mist of mists) {
+    mist.lookAt(camera.position);
+    mist.position.x += Math.sin(t * 0.3 + mist.position.z) * dt * 0.4;
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
