@@ -39,6 +39,7 @@
   #mode { color: #8fd8a8; }
   #press { animation: blink 1.2s steps(2, start) infinite; color: #d8ffe0; }
   @keyframes blink { to { visibility: hidden; } }
+  .err { color: #ff8080 !important; animation: none !important; visibility: visible !important; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
@@ -49,13 +50,34 @@
 <div id="crt"></div>
 <div id="ui">
   <h1>RAINFOREST.EXE</h1>
-  <p id="mode">MODE: ORBIT &middot; SKY: NIGHT &middot; SOUND: ON</p>
-  <p>[V] WALK &nbsp; [WASD] MOVE &nbsp; [ARROWS/MOUSE] LOOK &nbsp; [N] DAY/NIGHT &nbsp; [M] MUTE</p>
+  <p id="mode">LOADING&hellip;</p>
   <p id="press">CLICK OR PRESS ANY KEY TO START AUDIO</p>
 </div>
 
 <script type="module">
-import * as THREE from 'three';
+// ---------------------------------------------------------------
+//  Load Three.js with a CDN fallback + visible on-screen errors.
+//  NOTE: ES modules do NOT work from file:// in Chrome/Edge —
+//  serve this folder over HTTP (e.g. `npx serve .`) if it fails.
+// ---------------------------------------------------------------
+const modeEl = document.getElementById('mode');
+function fail(msg, err) {
+  modeEl.textContent = '\u26A0 ' + msg;
+  modeEl.classList.add('err');
+  document.getElementById('press').classList.add('err');
+  document.getElementById('press').textContent =
+    location.protocol === 'file:'
+      ? 'OPENED VIA file:// \u2014 RUN A LOCAL SERVER INSTEAD (npx serve .)'
+      : 'CHECK INTERNET ACCESS TO unpkg.com / cdn.jsdelivr.net';
+  console.error(err);
+  throw err;
+}
+
+let THREE = null, loadErr = null;
+for (const url of ['three', 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js']) {
+  try { THREE = await import(url); break; } catch (e) { loadErr = e; }
+}
+if (!THREE) fail('COULD NOT LOAD THREE.JS', loadErr);
 
 // ---------------------------------------------------------------
 //  Retro palettes — quantized 8-bit colors for night & day
@@ -91,7 +113,12 @@ const skyFlash = new THREE.Color(0x9fb8d8);
 // ---------------------------------------------------------------
 const PIXEL = 4; // chunk size of each "8-bit" pixel
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+} catch (e) {
+  fail('WEBGL UNAVAILABLE IN THIS BROWSER', e);
+}
 renderer.setPixelRatio(1);
 
 const scene = new THREE.Scene();
@@ -527,7 +554,6 @@ function updateOrbit(dt, t) {
 // ---------------------------------------------------------------
 //  Input + UI
 // ---------------------------------------------------------------
-const modeEl = document.getElementById('mode');
 function updateModeLine() {
   modeEl.textContent =
     `MODE: ${fp ? 'WALK' : 'ORBIT'} \u00B7 SKY: ${dayTarget ? 'DAY' : 'NIGHT'} \u00B7 SOUND: ${muted ? 'OFF' : 'ON'}`;
@@ -551,6 +577,7 @@ window.addEventListener('pointerdown', () => {
 // ---------------------------------------------------------------
 //  Main loop
 // ---------------------------------------------------------------
+updateModeLine();
 const clock = new THREE.Clock();
 
 function animate() {
